@@ -10,7 +10,8 @@ SSIDs and BSSIDs, without a framework build or a Developer ID certificate?
 1. The binary must be **re-signed** (ad-hoc is enough) with the bundle ID as
    its signing identifier. A `.app` folder and `Info.plist` alone are not
    enough.
-2. The **running binary must live outside the user's home folder**.
+2. **`locationd` must be able to read the app bundle from disk.** This fails
+   inside a home directory with the default `drwxr-x---` permissions.
 3. **Each update resets the grant**, because an ad-hoc signature's
    designated requirement is its cdhash.
 
@@ -27,9 +28,11 @@ Environment: macOS 27.2.1 (26B131), Apple Silicon, uv 0.11.33, CPython
 2. For a CoreWLAN scan, `airportd` does not trust the client. It calls
    `CLInternalGetAuthorizationStatusForAppWithAuditToken`, and `locationd`
    maps the audit token to a bundle by reading the executable's bundle on
-   disk. `locationd` runs as `_locationd`. Home folders are `drwxr-x---`, so
-   for any binary under `/Users/<you>` the lookup fails
-   (`get_verified_requirement … err 100013`, i.e. EACCES). It then falls back
+   disk. `locationd` runs as `_locationd`, so the lookup fails whenever a
+   folder above the bundle is closed to other users. A home directory with
+   the default `drwxr-x---` permissions is such a folder
+   (`get_verified_requirement … err 100013`, i.e. EACCES). Whether Developer
+   ID signing changes this is untested. It then falls back
    to the path key, which has no grant. Result: `Location Services disabled
    for non-entitled client` → `Filtering BSSID… Filtering SSID…`, even though
    the app itself sees `authorizedAlways`.
@@ -45,7 +48,8 @@ The signature *type* is not what decides access: ad-hoc Homebrew Python
 ## Test matrix
 
 Unless noted, the "binary" is a byte-for-byte copy of PBS `bin/python3.12`.
-"Outside home" means `/Users/Shared/…`.
+"home" means inside `/Users/<you>` (default `drwxr-x---`); "outside" means
+`/Users/Shared/…`, which `locationd` can read.
 
 | # | Configuration | Re-signed | Location | Prompt | Status | SSID / BSSID |
 |---|---|---|---|---|---|---|
@@ -100,7 +104,9 @@ codesign --force --sign - --identifier <CFBundleIdentifier> <install>/Python.app
 ```
 
 Run that binary, a symlink to it, or a launcher that execs it. The install
-must be **outside the home folder**, e.g. `UV_PYTHON_INSTALL_DIR=/Users/Shared/uv/python`.
+must be somewhere **`locationd` can read**: every folder above it traversable
+by other users. That excludes a default home directory; for example use
+`UV_PYTHON_INSTALL_DIR=/Users/Shared/uv/python`.
 
 ## Upstream assessment
 
@@ -112,12 +118,13 @@ must be **outside the home folder**, e.g. `UV_PYTHON_INSTALL_DIR=/Users/Shared/u
 | Storage | +17 MB (static binary copy), or ~44 KB with a libpython-linked exe | same per venv; needs the small exe to be practical |
 | Discovery / venvs | `sys._base_executable` resolves into the bundle; `uv venv` symlinks work unchanged | needs a launcher or relinked `bin/python` in the venv |
 | Updates | ad-hoc: every patch update resets the grant; a stable requirement needs a real signature (identifier + team) | same, per venv |
-| Home-folder constraint | default install dir is in `$HOME` → does not work unless moved | venvs normally live in `$HOME` → does not work |
+| Readable by `locationd` | default install dir is in `$HOME` (`drwxr-x---`) → does not work unless moved | venvs normally live in `$HOME` → does not work |
 
 Assessment:
 
-- The home-folder constraint makes a **uv-only, ad-hoc approach ineffective
-  for default layouts**. Per-venv bundles in particular fail for typical
+- The readability constraint (default home directories are closed to
+  `_locationd`) makes a **uv-only, ad-hoc approach ineffective for default
+  layouts**. Per-venv bundles in particular fail for typical
   project venvs.
 - The most practical path is for **PBS to ship
   `Python.app/Contents/MacOS/python3.X`** (a small executable linked against
@@ -125,15 +132,17 @@ Assessment:
   and a stable bundle ID**. A stable bundle ID would be per minor version,
   e.g. `sh.astral.python.3.12`. The designated requirement (identifier +
   team) then survives patch updates.
-- **uv would** symlink/launch through it and document `UV_PYTHON_INSTALL_DIR`
-  outside `$HOME` for privacy-sensitive use. Whether Apple's audit-token
-  lookup still fails in `$HOME` for a Developer-ID-signed bundle is
-  **untested** (no certificate available).
+- **uv would** symlink/launch through it and document a
+  `UV_PYTHON_INSTALL_DIR` that `locationd` can read for privacy-sensitive
+  use. Whether the audit-token lookup still fails for a Developer-ID-signed
+  bundle in an unreadable location is **untested** (no certificate
+  available).
 - A framework build is not required.
 
 Open questions:
 
-1. Does a Developer ID signature avoid the `$HOME` EACCES problem, e.g.
+1. Does a Developer ID signature avoid the EACCES problem in unreadable
+   locations such as a default home directory, e.g.
    because `locationd` can then validate from the running process instead of
    the file? (For comparison, apps in `~/Applications` launched via
    LaunchServices get their identity from the launch.)
