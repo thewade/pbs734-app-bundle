@@ -40,7 +40,12 @@ Environment: macOS 27.2.1 (26B131), Apple Silicon, uv 0.11.33, CPython
    ad-hoc signatures that is the cdhash. A different binary under the same
    bundle ID logs `stored requirement is not equal to this new requirement`
    and **resets the grant for that bundle ID**, which also breaks the
-   previously working binary.
+   previously working binary. `/var/db/locationd/clients.plist` shows this
+   directly: Homebrew's `org.python.python` entry stores
+   `Requirement = cdhash H"…"`, while the Command Line Tools'
+   `com.apple.python3` entry stores `identifier "com.apple.python3" and
+   anchor apple`, which survives updates. After the update test, the
+   `i-launcher` entry was no longer authorized.
 
 The signature *type* is not what decides access: ad-hoc Homebrew Python
 (`org.python.python`, in `/opt/homebrew`) works once allowed.
@@ -161,10 +166,74 @@ Open questions:
 - `probe_with_logs.sh`: probe plus the relevant `locationd`/`airportd` lines.
 - `interactive_grant.sh`: the prompt round used for variants A, I, J and N.
 - `comment-734.md`: summary posted to #734.
+- `tools/locationd_cleanup.py`: optional removal of this experiment's
+  Location Services entries (see Cleanup).
 
-Cleanup: `rm -rf /Users/Shared/pbs734 /Users/Shared/pbs734-repro build`. The
-test entries in Location Services stay listed (switched off) unless you reset
-Location Services.
+## Cleanup
+
+Files: `rm -rf /Users/Shared/pbs734 /Users/Shared/pbs734-repro build deps*`.
+
+### Optional: remove the test entries from Location Services
+
+The test apps stay listed in System Settings > Privacy & Security > Location
+Services. `tccutil` does not cover Location Services, and Apple has [no
+supported way](https://developer.apple.com/forums/thread/757858) to remove a
+single app. `tools/locationd_cleanup.py` removes only this experiment's
+entries from `/var/db/locationd/clients.plist`, without a global reset.
+
+**Unsupported:** it edits an implementation detail of `locationd`. Tested on
+macOS 27.2.1 (26B131); it removed 16 of 59 entries and kept the other 43
+unchanged.
+
+It selects entries by the exact bundle IDs used here (`dev.pbs734.*`,
+`org.example.pbs-test`) or by executable paths under this folder,
+`/Users/Shared/pbs734/` and `/Users/Shared/pbs734-repro/`.
+`--include-uv-managed` also selects path-keyed uv-managed Pythons under
+`~/.local/share/uv/python/`. Those are never authorized, and any uv-managed
+Python that touches CoreLocation recreates them.
+
+1. Inspect (read-only; `sudo` is enough). It lists what would be removed and
+   why, plus the Python-related entries it keeps (Homebrew,
+   Command Line Tools):
+
+   ```sh
+   sudo /usr/bin/python3 -I tools/locationd_cleanup.py inspect
+   ```
+
+2. Apply. On macOS 27 the kernel's System Policy denies creating files in
+   `/var/db/locationd` even for root
+   (`deny(1) file-write-create /private/var/db/locationd/…`) unless the app
+   running the command has Full Disk Access.
+   1. Grant Terminal Full Disk Access **temporarily** (System Settings >
+      Privacy & Security > Full Disk Access).
+   2. Reopen Terminal, then run:
+
+      ```sh
+      sudo /usr/bin/python3 -I tools/locationd_cleanup.py apply
+      ```
+
+   3. Revoke Full Disk Access afterwards.
+
+   Apply first checks that it can write, before changing anything. After you
+   type `remove`, it:
+   - copies the file to `clients.plist.pbs734-<time>.bak` (same owner and
+     mode);
+   - pauses `locationd` (SIGSTOP) so it cannot persist its in-memory state;
+   - writes the file atomically with the original format, owner and mode,
+     after checking that every other entry is unchanged;
+   - restarts `locationd` (SIGKILL, then launchd restarts it);
+   - re-reads the file and warns if a removed entry came back or an unrelated
+     one went missing.
+
+3. Roll back if needed (also needs Full Disk Access):
+
+   ```sh
+   sudo /usr/bin/python3 -I tools/locationd_cleanup.py rollback [BACKUP]
+   ```
+
+Reopen System Settings afterwards to see the updated list. The backup stays in
+`/var/db/locationd`. Remove it with `sudo rm` (Full Disk Access again) once you
+no longer need it.
 
 ## License
 
