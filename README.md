@@ -165,3 +165,7 @@ Open questions:
 Cleanup: `rm -rf /Users/Shared/pbs734 /Users/Shared/pbs734-repro build`. The
 test entries in Location Services stay listed (switched off) unless you reset
 Location Services.
+
+## License
+
+MIT. See `LICENSE`.
