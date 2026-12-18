@@ -232,8 +232,13 @@ Python that touches CoreLocation recreates them.
    ```
 
 Reopen System Settings afterwards to see the updated list. The backup stays in
-`/var/db/locationd`. Remove it with `sudo rm` (Full Disk Access again) once you
-no longer need it.
+`/var/db/locationd`. Once you no longer need it, remove it with Full Disk
+Access still on. Use the exact name printed by apply: your shell cannot expand
+a wildcard in that folder. Or let root expand it:
+
+```sh
+sudo sh -c 'rm /var/db/locationd/clients.plist.pbs734-*.bak'
+```
 
 ## License
 
