@@ -1,0 +1,7 @@
+build/
+deps/
+deps-*/
+deps310/
+results/
+__pycache__/
+.DS_Store
